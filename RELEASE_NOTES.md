@@ -1,4 +1,4 @@
-RHead v0.4.2
+RHead v0.4.3
 
 Elasticsearch 桌面客户端，elasticsearch-head 的 Tauri 2 + React 重写版。
 
@@ -6,12 +6,45 @@ Elasticsearch 桌面客户端，elasticsearch-head 的 Tauri 2 + React 重写版
 
 | 平台 | 文件 |
 |---|---|
-| Windows x64 | `RHead_0.4.2_x64_en-US.msi` 或 `RHead_0.4.2_x64-setup.exe` |
-| macOS Intel | `RHead_0.4.2_x64.dmg` |
-| macOS Apple Silicon | `RHead_0.4.2_aarch64.dmg` |
-| Linux x64 | `RHead_0.4.2_amd64.deb` / `RHead-0.4.2-1.x86_64.rpm` / `RHead_0.4.2_amd64.AppImage` |
+| Windows x64 | `RHead_0.4.3_x64_en-US.msi` 或 `RHead_0.4.3_x64-setup.exe` |
+| macOS Intel | `RHead_0.4.3_x64.dmg` |
+| macOS Apple Silicon | `RHead_0.4.3_aarch64.dmg` |
+| Linux x64 | `RHead_0.4.3_amd64.deb` / `RHead-0.4.3-1.x86_64.rpm` / `RHead_0.4.3_amd64.AppImage` |
 
 ## 本次更新
+
+### 修复：连接时有一条蓝线斜穿页面
+
+「正在连接…」横幅里的转圈图标被拉成了一条斜穿整个页面的蓝线。
+
+原因是 CSS 里的一条规则 `.alert > span { flex: 1; }` —— 转圈图标正是一个
+`<span class="spinner">`，被这条规则选中后 `flex-grow` 把它从 11px 横向拉到了
+706px。11px 的圆被拉扁之后加上 `border-radius: 50%` 和蓝色的 `border-top`，
+渲染出来就是一个巨大的蓝色圆弧，旋转起来就成了那条蓝线。
+
+- `.spinner` 加上 `flex: 0 0 auto` —— 转圈图标永远不该被拉伸
+- `.alert > span` 改成 `.alert > span:not(.spinner)`
+
+### 顶栏显示版本号
+
+品牌名旁边加一个 `v0.4.3` 的小标签。版本从 `package.json` 读，和实际构建出来
+的版本不会不一致。
+
+### 概览页：新增存储空间
+
+能看到集群和每个节点的存储占用。
+
+三个数字分开显示，因为它们差别很大，混在一起看容易误判：
+
+- **索引数据量** —— 索引本身占多少（不含副本）
+- **磁盘已用** —— 这个节点数据目录所在磁盘用了多少（里面还有日志、别的文件）
+- **磁盘总量** —— 磁盘大小
+
+每个节点一行：分片数、索引数据、文档数、磁盘已用/总量/可用、使用率进度条、
+数据路径。未分配的副本单独列一行并给出警告（它们不占磁盘，但也不在备份里）。
+
+数据来自 `_cat/allocation`、`_nodes/stats/fs,indices` 和 `_cat/indices`。
+多个数据路径会累加。
 
 ### 复合查询：也支持导出命中数据
 
