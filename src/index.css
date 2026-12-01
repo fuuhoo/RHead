@@ -66,6 +66,11 @@ button, input, select, textarea { font: inherit; }
 }
 .brand-name { font-weight: 800; font-size: 16px; letter-spacing: -0.02em; }
 .brand-sub { color: var(--muted); font-size: 12px; }
+.brand-version {
+  font-size: 10.5px; font-weight: 600; line-height: 15px; padding: 0 5px;
+  border-radius: 4px; background: var(--surface-2); color: var(--muted);
+  align-self: center; flex-shrink: 0; font-variant-numeric: tabular-nums;
+}
 
 /* current connection pill (read-only; connecting happens via the manager) */
 .conn-current {
@@ -166,6 +171,9 @@ button, input, select, textarea { font: inherit; }
   display: inline-block; width: 11px; height: 11px; flex-shrink: 0;
   border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #fff;
   border-radius: 50%; animation: spin 0.7s linear infinite;
+  /* the spinner must never grow - a stretched circle renders as a huge
+     arc and looks like a stray line across the page */
+  flex: 0 0 auto;
 }
 .spinner-sm { width: 9px; height: 9px; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -320,7 +328,7 @@ button, input, select, textarea { font: inherit; }
 .card-sub { font-size: 11.5px; color: var(--muted); }
 
 .alert { background: #fef9c3; border: 1px solid #fde68a; padding: 7px 10px; border-radius: 7px; font-size: 13px; display: flex; align-items: center; gap: 9px; }
-.alert > span { flex: 1; }
+.alert > span:not(.spinner) { flex: 1; }
 .alert-error { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
 .alert-close { border: none; background: transparent; cursor: pointer; color: inherit; opacity: 0.6; padding: 0 2px; font-size: 12px; }
 .alert-close:hover { opacity: 1; }

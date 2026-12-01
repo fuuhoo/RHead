@@ -19,6 +19,7 @@ import AnyRequest from "./pages/AnyRequest";
 import Security from "./pages/Security";
 import Snapshots from "./pages/Snapshots";
 import Modal from "./components/Modal";
+import { APP_VERSION } from "./lib/version";
 
 type Page = "overview" | "structured" | "any" | "security" | "snapshots";
 
@@ -257,6 +258,9 @@ export default function App() {
             <span className="brand-logo">R</span>
             <span className="brand-name">RHead</span>
             <span className="brand-sub">Elasticsearch</span>
+            <span className="brand-version" title={`RHead ${APP_VERSION}`}>
+              v{APP_VERSION}
+            </span>
           </div>
 
           <div className="conn-current" title={conn?.baseUrl}>
