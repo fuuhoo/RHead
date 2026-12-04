@@ -10,6 +10,7 @@ import QueryVisualizer from "../components/QueryVisualizer";
 import ResultsTable, { Hit } from "../components/ResultsTable";
 import JsonView from "../components/JsonView";
 import Drawer from "../components/Drawer";
+import Modal from "../components/Modal";
 import ExportDialog from "../components/ExportDialog";
 
 // Structured Query — head-style query builder:
@@ -130,27 +131,25 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   const [fields, setFields] = useState<{ name: string; type: string; indices: number }[]>([]);
   const [clauses, setClauses] = useState<UIClause[]>([newUIClause()]);
   const [sortRows, setSortRows] = useState<UISort[]>([{ id: nextId(), field: "", order: "desc" }]);
+  /** "build" shows the rows, "dsl" shows the raw text */
+  const [mode, setMode] = useState<"build" | "dsl">("build");
+  /** the raw request definition - what the editor shows */
+  const [dslText, setDslText] = useState(() =>
+    JSON.stringify({ query: { match_all: {} }, size: 50 }, null, 2)
+  );
+  /** a conversion to the visual form that would drop something - needs a confirmation */
+  const [pendingVisual, setPendingVisual] = useState<{
+    clauses: UIClause[];
+    sorts: UISort[];
+    size: number;
+    lossy: string[];
+  } | null>(null);
   const [outputType, setOutputType] = useState<"json" | "table" | "csv">("table");
   const [size, setSize] = useState(50);
   const [from, setFrom] = useState(0);
   const [jumpPage, setJumpPage] = useState("");
   const [timeoutSec, setTimeoutSec] = useState<number>(() => loadTimeout());
   const lastSig = useRef("");
-  /** the request definition in the editor - the source of truth for the query */
-  const [dslText, setDslText] = useState(() =>
-    JSON.stringify({ query: { match_all: {} }, size: 50 }, null, 2)
-  );
-  /**
-   * The top-level keys the clause rows cannot express (aggs, _source, ...).
-   *
-   * They live in the DSL only - a ref is enough, they never change the render
-   * on their own.
-   */
-  const dslExtrasRef = useRef<Record<string, any>>({});
-  /** why the DSL cannot be shown as clause rows */
-  const [rowError, setRowError] = useState("");
-  /** the rows are locked while the DSL holds something they cannot express */
-  const rowsLocked = rowError !== "";
   const [showDSL, setShowDSL] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [src, setSrc] = useState<any>(null);
@@ -248,103 +247,123 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
 
   // ---- the two editors stay in sync ----
   //
-  // The clause rows and the DSL editor describe the same request. Editing
-  // one rewrites the other:
+  // The clause rows and the sort rows are the visual form of the DSL. The
+  // two can be switched:
   //
-  //   rows -> DSL   always works, the DSL is regenerated from the rows
+  //   rows -> DSL   always works - the text is generated from the rows
   //   DSL  -> rows  works as long as the query and the sort can be expressed
-  //                 as clause rows; what cannot (aggs, _source, ...) is kept
-  //                 in the DSL as it is
+  //                 as clause rows. What cannot (aggs, _source, a nested
+  //                 bool, ...) is lost, so the user is asked first.
 
   /** the rows, the sort rows and the size -> the request body */
-  const bodyFromRows = (
-    cs: UIClause[],
-    ss: UISort[],
-    sz: number,
-    extras: Record<string, any>
-  ): any =>
+  const bodyFromRows = (cs: UIClause[], ss: UISort[], sz: number): any =>
     buildBody(
       rowsToClauses(cs),
       ss.filter((r) => r.field).map((r) => ({ field: r.field, order: r.order })),
       sz,
-      extras
+      {}
     );
-
-  /** apply new rows and write the matching DSL into the editor */
-  const applyRows = (cs: UIClause[], ss: UISort[], sz: number) => {
-    setClauses(cs);
-    setSortRows(ss);
-    setSize(sz);
-    setDslText(JSON.stringify(bodyFromRows(cs, ss, sz, dslExtrasRef.current), null, 2));
-  };
 
   const updateClause = (id: number, patch: Partial<UIClause>) =>
-    applyRows(
-      clauses.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-      sortRows,
-      size
-    );
-  const appendClause = () => applyRows([...clauses, newUIClause()], sortRows, size);
+    setClauses((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  const appendClause = () => setClauses((cs) => [...cs, newUIClause()]);
   const removeClause = (i: number) =>
-    applyRows(
-      clauses.length > 1 ? clauses.filter((_, idx) => idx !== i) : clauses,
-      sortRows,
-      size
-    );
+    setClauses((cs) => (cs.length > 1 ? cs.filter((_, idx) => idx !== i) : cs));
 
   const updateSort = (id: number, patch: Partial<UISort>) =>
-    applyRows(
-      clauses,
-      sortRows.map((r) => (r.id === id ? { ...r, ...patch } : r)),
-      size
-    );
-  const addSortRow = () =>
-    applyRows(clauses, [...sortRows, { id: nextId(), field: "", order: "desc" }], size);
+    setSortRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const addSortRow = () => setSortRows((rs) => [...rs, { id: nextId(), field: "", order: "desc" }]);
   const removeSortRow = (i: number) =>
-    applyRows(
-      clauses,
-      sortRows.length > 1 ? sortRows.filter((_, idx) => idx !== i) : sortRows,
-      size
-    );
-
-  /** the page size - it lives in the DSL too, so both are updated */
-  const changeSize = (n: number) => applyRows(clauses, sortRows, n);
+    setSortRows((rs) => (rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs));
 
   /**
-   * The DSL editor changed.
+   * 可视化 → 原始 DSL：把条件行写成 DSL。
    *
-   * The rows follow when the query and the sort can be expressed as clause
-   * rows. When they cannot, the rows keep their last state and are locked -
-   * rewriting them would throw the hand written query away.
+   * Nothing can be lost here - the rows are the source.
    */
-  function handleDslChange(text: string) {
-    setDslText(text);
+  function switchToDsl() {
+    setDslText(JSON.stringify(bodyFromRows(clauses, sortRows, size), null, 2));
+    setMode("dsl");
+    setError("");
+  }
+
+  /**
+   * 原始 DSL → 可视化：把 DSL 解析回条件行。
+   *
+   * The parts the rows cannot express are lost, so the user is asked before
+   * the conversion happens.
+   */
+  function switchToBuild() {
+    const text = dslText.trim();
+    if (!text) {
+      // an empty DSL means "match everything", which is a match_all row
+      setClauses([newUIClause({ type: "match_all" })]);
+      setSortRows([{ id: nextId(), field: "", order: "desc" }]);
+      setMode("build");
+      setError("");
+      return;
+    }
     let parsed: any;
     try {
       parsed = JSON.parse(text);
     } catch {
-      setRowError("JSON 还没写完，条件行暂时不跟着变。");
+      setError("DSL 不是合法的 JSON，没法转成条件行。请先修好 JSON，或继续用 DSL 编辑。");
       return;
     }
     const r = parseBody(parsed);
-    dslExtrasRef.current = r.extras;
-    if (r.unsupported.length) {
-      setRowError(
-        `DSL 里的这部分没法用条件行表示：${r.unsupported.join("；")}。` +
-          `条件行已经锁住 —— 想用条件行改，得先把 DSL 改成能表示的写法。`
-      );
+    const nextClauses = r.clauses.length
+      ? r.clauses.map((c) => newUIClause(c))
+      : [newUIClause({ type: "match_all" })];
+    const nextSorts: UISort[] = r.sorts.length
+      ? r.sorts.map((s) => ({ id: nextId(), field: s.field, order: s.order }))
+      : [{ id: nextId(), field: "", order: "desc" }];
+    const nextSize = r.size ?? size;
+
+    const lossy = [...r.unsupported];
+    for (const k of Object.keys(r.extras)) lossy.push(`请求体里的 ${k}`);
+
+    if (lossy.length) {
+      // the user has to know what goes away
+      setPendingVisual({ clauses: nextClauses, sorts: nextSorts, size: nextSize, lossy });
       return;
     }
-    setRowError("");
-    setClauses(
-      r.clauses.length ? r.clauses.map((c) => newUIClause(c)) : [newUIClause({ type: "match_all" })]
-    );
-    setSortRows(
-      r.sorts.length
-        ? r.sorts.map((s) => ({ id: nextId(), field: s.field, order: s.order }))
-        : [{ id: nextId(), field: "", order: "desc" }]
-    );
-    if (r.size) setSize(r.size);
+    setClauses(nextClauses);
+    setSortRows(nextSorts);
+    setSize(nextSize);
+    setMode("build");
+    setError("");
+  }
+
+  /** the user confirmed the conversion - the unsupported parts go away */
+  function confirmSwitchToBuild() {
+    if (!pendingVisual) return;
+    setClauses(pendingVisual.clauses);
+    setSortRows(pendingVisual.sorts);
+    setSize(pendingVisual.size);
+    setPendingVisual(null);
+    setMode("build");
+    setError("");
+  }
+
+  /**
+   * The page size.
+   *
+   * In the raw mode the size belongs to the request body in the editor, so
+   * the dropdown writes into it.
+   */
+  function changeSize(n: number) {
+    if (mode !== "dsl") {
+      setSize(n);
+      return;
+    }
+    try {
+      const p = JSON.parse(dslText);
+      const body =
+        p && typeof p === "object" && !Array.isArray(p) ? { ...p, size: n } : { query: p, size: n };
+      setDslText(JSON.stringify(body, null, 2));
+    } catch {
+      // an invalid DSL keeps the dropdown as it is
+    }
   }
 
   // UI clause rows -> ES clauses (skip empty rows, like head)
@@ -384,23 +403,45 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   /**
    * The request body that goes out.
    *
-   * The editor holds the definition, so its body is sent as it is - only the
-   * paging offset and the two flags the app always adds are filled in.
+   * In the raw mode the editor holds the definition, so its body is sent as
+   * it is - only the paging offset and the two flags the app always adds are
+   * filled in. In the visual mode the body is generated from the rows.
    */
   function requestBody(): any {
-    let body: any;
+    if (mode === "dsl" && dslText.trim()) {
+      try {
+        const p = JSON.parse(dslText);
+        const body = p && typeof p === "object" && !Array.isArray(p) ? { ...p } : { query: p };
+        if (body.size == null) body.size = size;
+        body.version = true;
+        body.track_total_hits = true;
+        return body;
+      } catch {
+        // an invalid DSL is reported by search(); fall through to the rows
+      }
+    }
+    return buildDSL(makeSearch()).body;
+  }
+
+  /**
+   * The page size the dropdown shows.
+   *
+   * In the raw mode the size belongs to the request body in the editor, so
+   * the dropdown mirrors it.
+   */
+  const shownSize = useMemo(() => {
+    if (mode !== "dsl" || !dslText.trim()) return size;
     try {
       const p = JSON.parse(dslText);
-      body = p && typeof p === "object" && !Array.isArray(p) ? { ...p } : { query: p };
+      if (p && typeof p === "object" && !Array.isArray(p) && typeof p.size === "number" && p.size > 0) {
+        return p.size;
+      }
     } catch {
-      // an invalid DSL is reported by search(); fall back to the rows
-      body = buildDSL(makeSearch()).body;
+      // an invalid DSL keeps the dropdown as it is
     }
-    if (body.size == null) body.size = size;
-    body.version = true;
-    body.track_total_hits = true;
-    return body;
-  }
+    return size;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, dslText, size]);
 
   /**
    * The query as the builder sees it.
@@ -602,25 +643,41 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
       ) : (
         <>
       <div className="builder-card">
+        <div className="builder-card-head">
+          <div className="mode-seg" role="tablist">
+            <button
+              className={mode === "build" ? "on" : ""}
+              onClick={switchToBuild}
+              title="用条件行和排序行编辑查询"
+            >
+              条件构建
+            </button>
+            <button
+              className={mode === "dsl" ? "on" : ""}
+              onClick={switchToDsl}
+              title="用原始 DSL 编辑查询"
+            >
+              DSL 编辑
+            </button>
+          </div>
+          <span className="builder-card-hint">
+            {mode === "build"
+              ? "条件行和排序行是这份查询的可视化形式"
+              : "这里改的是原始 DSL，切回条件构建时没法可视化的部分会先提醒你"}
+          </span>
+        </div>
         <div className="builder-main">
+        {mode === "build" ? (
+        <>
         <div className="builder-section">
           <div className="builder-head">
             <div className="builder-head-left">
               <h4>查询条件</h4>
-              <button className="btn btn-xs" title="添加一行条件" onClick={appendClause} disabled={rowsLocked}>
+              <button className="btn btn-xs" title="添加一行条件" onClick={appendClause}>
                 + 添加条件
               </button>
             </div>
           </div>
-
-          {rowError && (
-            <div className="alert alert-error convert-error">
-              <span>{rowError}</span>
-              <button className="btn btn-xs" onClick={() => setRowError("")}>
-                知道了
-              </button>
-            </div>
-          )}
 
           <div className="clause-list">
               {clauses.map((c, i) => (
@@ -628,7 +685,6 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                   <select
                     className="input input-sm clause-must"
                     value={c.must}
-                    disabled={rowsLocked}
                     onChange={(e) => updateClause(c.id, { must: e.target.value as Clause["must"] })}
                     title="逻辑关系"
                   >
@@ -637,7 +693,6 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                   <select
                     className="input input-sm clause-type"
                     value={c.type}
-                    disabled={rowsLocked}
                     onChange={(e) => updateClause(c.id, { type: e.target.value as Clause["type"] })}
                     title="查询类型"
                   >
@@ -647,7 +702,6 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                     <select
                       className="input input-sm clause-field"
                       value={c.field}
-                      disabled={rowsLocked}
                       onChange={(e) => updateClause(c.id, { field: e.target.value })}
                       title="字段"
                     >
@@ -666,21 +720,20 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                       className="input input-sm clause-value"
                       placeholder={c.type === "terms" ? "多值用英文逗号分隔" : c.type === "wildcard" ? "支持 * 通配" : "值"}
                       value={c.value}
-                      disabled={rowsLocked}
                       onChange={(e) => updateClause(c.id, { value: e.target.value })}
                       onKeyDown={(e) => e.key === "Enter" && search()}
                     />
                   )}
                   {c.type === "range" && (
                     <span className="range-inputs">
-                      <input className="input input-sm" placeholder="≥ (gte)" value={c.gte} disabled={rowsLocked}
+                      <input className="input input-sm" placeholder="≥ (gte)" value={c.gte}
                         onChange={(e) => updateClause(c.id, { gte: e.target.value })} onKeyDown={(e) => e.key === "Enter" && search()} />
-                      <input className="input input-sm" placeholder="≤ (lte)" value={c.lte} disabled={rowsLocked}
+                      <input className="input input-sm" placeholder="≤ (lte)" value={c.lte}
                         onChange={(e) => updateClause(c.id, { lte: e.target.value })} onKeyDown={(e) => e.key === "Enter" && search()} />
                     </span>
                   )}
                   <span className="clause-btns">
-                    <button className="btn btn-xs clause-del" title="删除此行条件" disabled={rowsLocked || clauses.length <= 1} onClick={() => removeClause(i)}>−</button>
+                    <button className="btn btn-xs clause-del" title="删除此行条件" disabled={clauses.length <= 1} onClick={() => removeClause(i)}>−</button>
                   </span>
                 </div>
               ))}
@@ -693,7 +746,7 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
               <h4>排序</h4>
               <em className="builder-hint">可多字段，自上而下优先</em>
             </div>
-            <button className="btn btn-xs" title="添加一个排序字段" onClick={addSortRow} disabled={rowsLocked}>
+            <button className="btn btn-xs" title="添加一个排序字段" onClick={addSortRow}>
               + 添加排序
             </button>
           </div>
@@ -703,7 +756,6 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                 <select
                   className="input input-sm clause-field"
                   value={r.field}
-                  disabled={rowsLocked}
                   onChange={(e) => updateSort(r.id, { field: e.target.value })}
                   title="排序字段"
                 >
@@ -718,31 +770,32 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                 <select
                   className="input input-sm clause-must"
                   value={r.order}
-                  disabled={rowsLocked}
                   onChange={(e) => updateSort(r.id, { order: e.target.value as "asc" | "desc" })}
                 >
                   <option value="asc">升序</option>
                   <option value="desc">降序</option>
                 </select>
                 <span className="clause-btns">
-                  <button className="btn btn-xs clause-del" title="删除此行" disabled={rowsLocked || sortRows.length <= 1} onClick={() => removeSortRow(i)}>−</button>
+                  <button className="btn btn-xs clause-del" title="删除此行" disabled={sortRows.length <= 1} onClick={() => removeSortRow(i)}>−</button>
                 </span>
               </div>
             ))}
           </div>
         </div>
-
+        </>
+        ) : (
         <div className="builder-section">
           <QueryEditor
             value={dslText}
-            onChange={handleDslChange}
+            onChange={setDslText}
             fields={fields}
-            height={200}
-            label="查询 DSL（和上面的条件行、排序行是同一份查询，改哪边都行）"
+            height={280}
+            label="查询 DSL（原始写法，Ctrl+Enter 执行）"
             placeholder='如 {"query": {"term": {"status": "active"}}, "sort": [{"status": "asc"}]}'
             onSubmit={search}
           />
         </div>
+        )}
         </div>
 
         <div className="builder-actions">
@@ -757,8 +810,8 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
             <option value="csv">CSV</option>
           </select>
           <span className="toolbar-sentence">显示数量:</span>
-          <select className="input input-sm" value={size} onChange={(e) => changeSize(+e.target.value)}>
-            {!SIZE_OPTIONS.includes(size) && <option value={size}>{size}</option>}
+          <select className="input input-sm" value={shownSize} onChange={(e) => changeSize(+e.target.value)}>
+            {!SIZE_OPTIONS.includes(shownSize) && <option value={shownSize}>{shownSize}</option>}
             {SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
           <label className="timeout-field" title="单次请求的最大等待时间（秒），1-600">
@@ -930,6 +983,33 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
             </div>
           )}
         </Drawer>
+      )}
+
+      {pendingVisual && (
+        <Modal title="切回条件构建" onClose={() => setPendingVisual(null)} width={540}>
+          <div className="alert alert-warn" style={{ alignItems: "flex-start" }}>
+            <span>
+              下面这些语法没法用条件行表达，<b>切换后会丢失</b>：
+            </span>
+          </div>
+          <ul className="lossy-list">
+            {pendingVisual.lossy.map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+          <p className="muted" style={{ fontSize: 12, lineHeight: 1.6, margin: 0 }}>
+            可以点「取消」留在 DSL 编辑里继续改。确认切换的话，这些部分就不会
+            出现在请求里了。
+          </p>
+          <div className="modal-actions">
+            <button className="btn btn-primary" onClick={confirmSwitchToBuild}>
+              仍然切换
+            </button>
+            <button className="btn" onClick={() => setPendingVisual(null)}>
+              取消
+            </button>
+          </div>
+        </Modal>
       )}
 
       {showExport && (

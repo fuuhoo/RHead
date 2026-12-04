@@ -392,6 +392,19 @@ export interface BodyParseResult {
 }
 
 /**
+ * The parts of a request body that the clause rows cannot show.
+ *
+ * Switching to the visual form drops them - the caller has to warn about
+ * them before the conversion.
+ */
+export function lossyParts(parsed: any): string[] {
+  const r = parseBody(parsed);
+  const out = [...r.unsupported];
+  for (const k of Object.keys(r.extras)) out.push(`请求体里的 ${k}`);
+  return out;
+}
+
+/**
  * Pull the query out of whatever the DSL editor holds.
  *
  * A full request body is reduced to its `query` - the same thing the search
