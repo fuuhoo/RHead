@@ -847,10 +847,10 @@ h4 { margin: 0 0 7px; font-size: 12px; color: var(--muted); text-transform: uppe
 .export-check { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .export-fields { display: flex; flex-direction: column; gap: 5px; }
 .export-field-list {
-  display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow: auto;
+  display: flex; flex-direction: column; gap: 2px; max-height: 210px; overflow: auto;
   border: 1px solid var(--border); border-radius: 7px; padding: 4px; background: var(--surface-2);
 }
-.export-field { display: grid; grid-template-columns: 14px 1fr 56px; gap: 6px; align-items: center; font-size: 11.5px; }
+.export-field { display: grid; grid-template-columns: 14px 1fr 56px; gap: 6px; align-items: center; font-size: 11.5px; color: var(--text); }
 .export-field-name { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .export-field-type { color: var(--muted); font-size: 10.5px; text-align: right; }
 .export-error { margin-top: 4px; }
@@ -1034,7 +1034,14 @@ h4 { margin: 0 0 7px; font-size: 12px; color: var(--muted); text-transform: uppe
 }
 .modal { background: var(--surface); border-radius: 12px; padding: 14px 16px; width: 370px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow-lg); animation: popIn 0.18s ease; max-height: calc(100vh - 48px); }
 .modal .drawer-head { margin: -14px -16px 0; padding: 10px 16px; border-radius: 12px 12px 0 0; flex-shrink: 0; }
-.modal label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+/* A label in a modal holds a caption and its input - stacked.
+   The labels that carry their own layout class (a row of controls) keep
+   theirs: the field list of the export dialog is a row of
+   checkbox / name / type, and the "含元数据" box is a checkbox with a
+   caption next to it. */
+.modal label:not(.export-check):not(.export-field) {
+  display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted);
+}
 .modal-actions { display: flex; gap: 7px; justify-content: flex-end; }
 /* the scrolling area of a modal - keeps long forms reachable */
 .modal-body {
