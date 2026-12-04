@@ -3,7 +3,8 @@ import { Connection, errorText, esGet, esPost, friendlyError } from "../lib/es";
 import { parseMappingResponse } from "../lib/format";
 import { clampTimeout, loadTimeout, saveTimeout } from "../lib/timeout";
 import { columnStoreKey } from "../lib/columns";
-import { buildDSL, Clause, newClause, SearchState } from "../lib/queryBuilder";
+import { buildDSL, Clause, SearchState } from "../lib/queryBuilder";
+import { parseBody, rowsToClauses } from "../lib/dslConvert";
 import QueryEditor from "../components/QueryEditor";
 import QueryVisualizer from "../components/QueryVisualizer";
 import ResultsTable, { Hit } from "../components/ResultsTable";
@@ -90,6 +91,22 @@ const TYPE_OPTIONS: { value: Clause["type"]; label: string }[] = [
 
 const VALUE_TYPES = new Set(["term", "terms", "match", "match_phrase", "wildcard", "prefix"]);
 
+/** The page sizes the "显示数量" dropdown offers. */
+const SIZE_OPTIONS = [10, 50, 100, 500];
+
+/**
+ * The label of a sort field that is not in the mapping.
+ *
+ * `_score` and `_doc` are ES internals - they are always valid. Anything else
+ * that is not in the mapping is shown as it is, so a field that came from a
+ * hand written DSL stays visible.
+ */
+function sortFieldLabel(field: string): string {
+  if (field === "_score") return "_score（相关性得分）";
+  if (field === "_doc") return "_doc（索引顺序）";
+  return `${field}（不在 mapping 中）`;
+}
+
 /**
  * Page numbers to show: always the first and the last page, plus a window
  * around the current one. "..." marks a gap.
@@ -112,6 +129,8 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   const [index, setIndex] = useState<string>("");
   const [fields, setFields] = useState<{ name: string; type: string; indices: number }[]>([]);
   const [mode, setMode] = useState<"build" | "dsl">("build");
+  /** why the DSL could not be turned into clause rows */
+  const [convertError, setConvertError] = useState("");
   const [clauses, setClauses] = useState<UIClause[]>([newUIClause()]);
   const [sortRows, setSortRows] = useState<UISort[]>([{ id: nextId(), field: "", order: "desc" }]);
   const [outputType, setOutputType] = useState<"json" | "table" | "csv">("table");
@@ -229,30 +248,76 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   const removeSortRow = (i: number) =>
     setSortRows((rs) => (rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs));
 
+  /**
+   * 条件构建 → DSL 编辑：把当前条件写成 DSL 放进编辑器。
+   *
+   * The editor holds the whole query definition - the conditions, the sort
+   * and the page size - so the two modes describe the same thing.
+   */
+  function switchToDsl() {
+    if (mode === "dsl") return;
+    const { body } = buildDSL(makeSearch());
+    const out: any = { query: body.query };
+    if (body.sort?.length) out.sort = body.sort;
+    if (typeof body.size === "number") out.size = body.size;
+    setQueryText(JSON.stringify(out, null, 2));
+    setMode("dsl");
+    setConvertError("");
+  }
+
+  /**
+   * DSL 编辑 → 条件构建：把 DSL 解析回条件行和排序行。
+   *
+   * A conversion that would lose part of the query is refused - the page stays
+   * in DSL mode and says what could not be represented - so nothing is ever
+   * silently dropped.
+   */
+  function switchToBuild() {
+    if (mode === "build") return;
+    const text = queryText.trim();
+    if (!text) {
+      // an empty DSL means "match everything", which is a match_all row
+      setClauses([newUIClause({ type: "match_all" })]);
+      setMode("build");
+      setConvertError("");
+      return;
+    }
+    let parsed: any;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      setConvertError(
+        "DSL 不是合法的 JSON，没法转成条件行。请先修好 JSON，或继续用 DSL 编辑。"
+      );
+      return;
+    }
+    const r = parseBody(parsed);
+    if (r.unsupported.length) {
+      setConvertError(
+        `这段 DSL 没法完全用条件行表示：${r.unsupported.join("；")}。` +
+          `请继续用 DSL 编辑，或删掉这些部分再转换。`
+      );
+      return;
+    }
+    setClauses(
+      r.clauses.length
+        ? r.clauses.map((c) => newUIClause(c))
+        : [newUIClause({ type: "match_all" })]
+    );
+    setSortRows(
+      r.sorts.length
+        ? r.sorts.map((s) => ({ id: nextId(), field: s.field, order: s.order }))
+        : [{ id: nextId(), field: "", order: "desc" }]
+    );
+    if (r.size) setSize(r.size);
+    if (r.from != null) setFrom(r.from);
+    setMode("build");
+    setConvertError("");
+  }
+
   // UI clause rows -> ES clauses (skip empty rows, like head)
   function toClauses(): Clause[] {
-    const out: Clause[] = [];
-    for (const c of clauses) {
-      if (c.type === "match_all") continue;
-      if (!c.field) continue;
-      if (c.type === "range") {
-        const v: any = {};
-        if (c.gte.trim()) v.gte = c.gte.trim();
-        if (c.lte.trim()) v.lte = c.lte.trim();
-        if (!Object.keys(v).length) continue;
-        out.push(newClause({ field: c.field, type: "range", value: v, must: c.must }));
-      } else if (c.type === "terms") {
-        const arr = c.value.split(",").map((s) => s.trim()).filter(Boolean);
-        if (!arr.length) continue;
-        out.push(newClause({ field: c.field, type: "terms", value: arr, must: c.must }));
-      } else if (c.type === "exists") {
-        out.push(newClause({ field: c.field, type: "exists", value: "", must: c.must }));
-      } else {
-        if (!c.value.trim()) continue;
-        out.push(newClause({ field: c.field, type: c.type, value: c.value.trim(), must: c.must }));
-      }
-    }
-    return out;
+    return rowsToClauses(clauses);
   }
 
   /**
@@ -283,6 +348,63 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
     return parts.length ? parts.join("；") : "无（全部文档）";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, queryText, clauses]);
+
+  /**
+   * The request body that goes out.
+   *
+   * In DSL mode the editor holds the whole definition, so its body is sent
+   * as it is - only the paging offset and the two flags the app always adds
+   * are filled in. In build mode the body is generated from the rows.
+   */
+  function requestBody(): any {
+    if (mode === "dsl" && queryText.trim()) {
+      try {
+        const p = JSON.parse(queryText);
+        const body = p && typeof p === "object" && !Array.isArray(p) ? { ...p } : { query: p };
+        if (body.size == null) body.size = size;
+        body.version = true;
+        body.track_total_hits = true;
+        return body;
+      } catch {
+        // an invalid DSL is reported by search(); fall through to the builder
+      }
+    }
+    return buildDSL(makeSearch()).body;
+  }
+
+  /**
+   * The page size the dropdown shows.
+   *
+   * In DSL mode the size belongs to the request body in the editor, so the
+   * dropdown mirrors it (and writes back into it when it is changed).
+   */
+  const shownSize = useMemo(() => {
+    if (mode !== "dsl" || !queryText.trim()) return size;
+    try {
+      const p = JSON.parse(queryText);
+      if (p && typeof p === "object" && !Array.isArray(p) && typeof p.size === "number" && p.size > 0) {
+        return p.size;
+      }
+    } catch {
+      // an invalid DSL keeps the dropdown as it is
+    }
+    return size;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, queryText, size]);
+
+  /** Set the page size - in DSL mode it goes into the request body. */
+  function changeSize(n: number) {
+    setSize(n);
+    if (mode !== "dsl" || !queryText.trim()) return;
+    try {
+      const p = JSON.parse(queryText);
+      const body =
+        p && typeof p === "object" && !Array.isArray(p) ? { ...p, size: n } : { query: p, size: n };
+      setQueryText(JSON.stringify(body, null, 2));
+    } catch {
+      // an invalid DSL stays as it is
+    }
+  }
 
   function makeSearch(): SearchState {
     let queryString = "";
@@ -317,7 +439,7 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
         return null;
       }
     }
-    return buildDSL(makeSearch()).body;
+    return requestBody();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, queryText, clauses, sortRows, size, index, from]);
 
@@ -345,7 +467,8 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   async function runSearch(offset: number) {
     setLoading(true);
     setError("");
-    const { path, body } = buildDSL(makeSearch());
+    const { path } = buildDSL(makeSearch());
+    const body = requestBody();
     body.from = offset;
     setSrc(body);
     let r;
@@ -500,10 +623,31 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
               )}
             </div>
             <div className="mode-seg" role="tablist">
-              <button className={mode === "build" ? "on" : ""} onClick={() => setMode("build")}>条件构建</button>
-              <button className={mode === "dsl" ? "on" : ""} onClick={() => setMode("dsl")}>DSL 编辑</button>
+              <button
+                className={mode === "build" ? "on" : ""}
+                onClick={switchToBuild}
+                title="把 DSL 解析回条件行（无法用条件行表示的部分会提示，不会丢）"
+              >
+                条件构建
+              </button>
+              <button
+                className={mode === "dsl" ? "on" : ""}
+                onClick={switchToDsl}
+                title="把当前条件写成 DSL"
+              >
+                DSL 编辑
+              </button>
             </div>
           </div>
+
+          {convertError && (
+            <div className="alert alert-error convert-error">
+              <span>{convertError}</span>
+              <button className="btn btn-xs" onClick={() => setConvertError("")}>
+                知道了
+              </button>
+            </div>
+          )}
 
           {mode === "build" ? (
             <div className="clause-list">
@@ -534,6 +678,12 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                     >
                       <option value="">选择字段…</option>
                       {fields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+                      {/* a field that came from the DSL but is not in the
+                          mapping would otherwise render as a blank select,
+                          hiding a condition that is still part of the query */}
+                      {c.field && !fields.some((f) => f.name === c.field) && (
+                        <option value={c.field}>{c.field}（不在 mapping 中）</option>
+                      )}
                     </select>
                   )}
                   {VALUE_TYPES.has(c.type) && (
@@ -564,14 +714,15 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
               value={queryText}
               onChange={setQueryText}
               fields={fields}
-              height={170}
-              label="查询 DSL（覆盖条件构建，Ctrl+Enter 执行）"
-              placeholder='如 {"term": {"status": "active"}}，粘贴完整请求体会自动提取 query'
+              height={280}
+              label="查询 DSL（查询条件和排序都在这里，Ctrl+Enter 执行）"
+              placeholder='如 {"query": {"term": {"status": "active"}}, "sort": [{"status": "asc"}]}'
               onSubmit={search}
             />
           )}
         </div>
 
+        {mode === "build" && (
         <div className="builder-section">
           <div className="builder-head">
             <h4>排序 <em className="builder-hint">可多字段，自上而下优先</em></h4>
@@ -588,6 +739,11 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
                 >
                   <option value="">默认 (_score)</option>
                   {fields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+                  {/* a field that came from the DSL but is not in the
+                      mapping would otherwise render as a blank select */}
+                  {r.field && !fields.some((f) => f.name === r.field) && (
+                    <option value={r.field}>{sortFieldLabel(r.field)}</option>
+                  )}
                 </select>
                 <select
                   className="input input-sm clause-must"
@@ -604,6 +760,7 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
             ))}
           </div>
         </div>
+        )}
         </div>
         </div>
 
@@ -619,8 +776,9 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
             <option value="csv">CSV</option>
           </select>
           <span className="toolbar-sentence">显示数量:</span>
-          <select className="input input-sm" value={size} onChange={(e) => setSize(+e.target.value)}>
-            {[10, 50, 100, 500].map((n) => <option key={n}>{n}</option>)}
+          <select className="input input-sm" value={shownSize} onChange={(e) => changeSize(+e.target.value)}>
+            {!SIZE_OPTIONS.includes(shownSize) && <option value={shownSize}>{shownSize}</option>}
+            {SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
           <label className="timeout-field" title="单次请求的最大等待时间（秒），1-600">
             <span className="toolbar-sentence">超时:</span>
@@ -799,7 +957,7 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
           username={conn.username}
           password={conn.password}
           indices={index ? [index] : []}
-          body={buildDSL(makeSearch()).body}
+          body={requestBody()}
           fields={fields}
           filterSummary={filterSummary}
           total={total ?? 0}

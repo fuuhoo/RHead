@@ -62,8 +62,13 @@ export function buildDSL(s: SearchState): any {
     const should: any[] = [];
     const filter: any[] = [];
     for (const c of s.clauses) {
-      if (c.value === "" || c.value == null) continue;
       if (c.type === "match_all") continue;
+      if (c.type === "exists") {
+        // `exists` carries no value - it only names a field, so the empty-value
+        // guard above must not apply to it (it used to drop every exists
+        // clause). A fieldless exists is invalid though - ES rejects it.
+        if (!c.field) continue;
+      } else if (c.value === "" || c.value == null) continue;
       let clause: any;
       if (c.type === "wildcard") {
         const v = String(c.value).includes("*") ? c.value : `*${c.value}*`;
@@ -85,7 +90,13 @@ export function buildDSL(s: SearchState): any {
       }
       (c.must === "must_not" ? mustNot : c.must === "should" ? should : c.must === "filter" ? filter : must).push(clause);
     }
-    query = { bool: { must, must_not: mustNot, should, filter } };
+    // an empty group is a no-op - leaving it out keeps the DSL readable
+    const bool: any = {};
+    if (must.length) bool.must = must;
+    if (mustNot.length) bool.must_not = mustNot;
+    if (should.length) bool.should = should;
+    if (filter.length) bool.filter = filter;
+    query = Object.keys(bool).length ? { bool } : { match_all: {} };
   }
   const body: any = { query, from: s.from, size: s.size, version: true };
   // ES caps the reported total at 10000 by default (hits.total.relation then
