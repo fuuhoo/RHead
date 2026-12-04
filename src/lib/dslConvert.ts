@@ -380,8 +380,13 @@ export interface BodyParseResult {
   size?: number;
   from?: number;
   /**
-   * Parts of the request body the clause rows cannot express. A non-empty
-   * list means the conversion must be refused.
+   * The top-level keys the clause rows cannot express (aggs, _source, ...).
+   * They are kept as they are instead of being reported as a problem.
+   */
+  extras: Record<string, any>;
+  /**
+   * Parts of the query or the sort the clause rows cannot express. A
+   * non-empty list means the rows cannot represent the DSL.
    */
   unsupported: string[];
 }
@@ -467,16 +472,19 @@ export function parseSort(sort: any): { sorts: SortField[]; unsupported: string[
  */
 export function parseBody(parsed: any): BodyParseResult {
   if (!isObj(parsed)) {
-    return { clauses: [], sorts: [], unsupported: ["请求体不是 JSON 对象"] };
+    return { clauses: [], sorts: [], extras: {}, unsupported: ["请求体不是 JSON 对象"] };
   }
 
   const unsupported: string[] = [];
+  const extras: Record<string, any> = {};
   const isBody = parsed.query != null;
 
   if (isBody) {
-    const extra = Object.keys(parsed).filter((k) => !ALLOWED_TOP_LEVEL.has(k));
-    if (extra.length) {
-      unsupported.push(`请求体里的 ${extra.join("、")} 条件行表达不了`);
+    // the keys the rows cannot express are kept as they are - they are not a
+    // problem, they just stay in the DSL
+    for (const [k, v] of Object.entries(parsed)) {
+      if (ALLOWED_TOP_LEVEL.has(k)) continue;
+      extras[k] = v;
     }
   }
 
@@ -491,6 +499,24 @@ export function parseBody(parsed: any): BodyParseResult {
   const from =
     isBody && typeof parsed.from === "number" && parsed.from >= 0 ? parsed.from : undefined;
 
-  return { clauses: q.clauses, sorts: s.sorts, size, from, unsupported };
+  return { clauses: q.clauses, sorts: s.sorts, size, from, extras, unsupported };
+}
+
+/**
+ * The clause rows and the sort rows -> the request body.
+ *
+ * This is the counterpart of `parseBody`: whatever the rows describe becomes
+ * the body, and the parts the rows cannot express (`extras`) are put back in.
+ */
+export function buildBody(
+  clauses: Clause[],
+  sorts: SortField[],
+  size: number,
+  extras: Record<string, any>
+): any {
+  const out: any = { query: clausesToQuery(clauses) };
+  if (sorts.length) out.sort = sorts.map((s) => ({ [s.field]: { order: s.order } }));
+  if (size > 0) out.size = size;
+  return { ...out, ...extras };
 }
 
