@@ -31,6 +31,16 @@ interface HistoryItem {
 
 const LS = "rhead-anyrequest-history";
 
+/** One entry of the path dropdown. */
+interface PathSuggestion {
+  /** what goes into the input */
+  value: string;
+  /** where it comes from - an index of the cluster or a common path */
+  kind: "index" | "common";
+  /** the hint shown on the right (the path that will be built) */
+  hint?: string;
+}
+
 const COMMON_PATHS = [
   "_search",
   "_cat/indices?v",
@@ -105,6 +115,8 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
   /** the index names of the cluster - offered while the path is edited */
   const [indexNames, setIndexNames] = useState<string[]>([]);
   const [pathOpen, setPathOpen] = useState(false);
+  /** the highlighted entry of the path dropdown */
+  const [pathActive, setPathActive] = useState(0);
   const [showExport, setShowExport] = useState(false);
 
   const targetIndices = useMemo(() => indicesFromPath(path), [path]);
@@ -123,10 +135,6 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
 
   /** the text the user typed in the path, before the first slash */
   const pathPrefix = useMemo(() => path.split("/")[0] ?? "", [path]);
-  const pathSuggestions = useMemo(
-    () => matchIndexNames(indexNames, pathPrefix),
-    [indexNames, pathPrefix]
-  );
 
   /** the rest of the path, kept when an index is picked from the list */
   const pathSuffix = useCallback(
@@ -138,11 +146,36 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
     [path]
   );
 
-  const applyIndex = useCallback(
-    (indexName: string) => {
-      const slash = path.indexOf("/");
-      const rest = slash >= 0 ? path.slice(slash + 1) : "search";
-      setPath(`${indexName}/_${rest}`);
+  /**
+   * What the path dropdown offers: the common paths and the index names.
+   *
+   * Both are filtered by what was typed - the common paths by the whole path
+   * (they contain slashes themselves), the index names by the part before the
+   * first slash.
+   */
+  const pathSuggestions = useMemo<PathSuggestion[]>(() => {
+    const out: PathSuggestion[] = [];
+    const q = path.trim().toLowerCase();
+    for (const p of COMMON_PATHS) {
+      if (!q || p.toLowerCase().startsWith(q) || p.toLowerCase().includes(q)) {
+        out.push({ value: p, kind: "common" });
+      }
+    }
+    for (const n of matchIndexNames(indexNames, pathPrefix)) {
+      out.push({ value: n, kind: "index", hint: pathSuffix() });
+    }
+    return out;
+  }, [indexNames, pathPrefix, path]);
+
+  const applySuggestion = useCallback(
+    (s: PathSuggestion) => {
+      if (s.kind === "index") {
+        const slash = path.indexOf("/");
+        const rest = slash >= 0 ? path.slice(slash + 1) : "search";
+        setPath(`${s.value}/_${rest}`);
+      } else {
+        setPath(s.value);
+      }
       setPathOpen(false);
     },
     [path]
@@ -487,35 +520,68 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
             <input
               className="input input-grow"
               value={path}
-              onChange={(e) => setPath(e.target.value)}
-              onFocus={() => setPathOpen(true)}
+              onChange={(e) => {
+                setPath(e.target.value);
+                setPathOpen(true);
+                setPathActive(0);
+              }}
+              onFocus={() => {
+                setPathOpen(true);
+                setPathActive(0);
+              }}
               onBlur={() => setTimeout(() => setPathOpen(false), 150)}
               placeholder="path，如 _search 或 my-index/_doc/1"
-              list="es-common-paths"
-              onKeyDown={(e) => e.key === "Enter" && send()}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setPathOpen(false);
+                  return;
+                }
+                if (!pathOpen || !pathSuggestions.length) {
+                  if (e.key === "Enter") send();
+                  return;
+                }
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setPathActive((i) => (i + 1) % pathSuggestions.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setPathActive((i) => (i - 1 + pathSuggestions.length) % pathSuggestions.length);
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applySuggestion(pathSuggestions[pathActive]);
+                  return;
+                }
+                if (e.key === "Enter") send();
+              }}
             />
             {pathOpen && pathSuggestions.length > 0 && (
               <ul className="path-suggest">
-                {pathSuggestions.map((n) => (
-                  <li key={n}>
+                {pathSuggestions.map((s, i) => (
+                  <li key={s.value}>
                     <button
                       type="button"
+                      className={i === pathActive ? "on" : ""}
+                      onMouseEnter={() => setPathActive(i)}
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        applyIndex(n);
+                        applySuggestion(s);
                       }}
                     >
-                      <span className="path-suggest-name">{n}</span>
-                      <span className="path-suggest-hint">{pathSuffix()}</span>
+                      <span className={`path-suggest-tag path-suggest-tag-${s.kind}`}>
+                        {s.kind === "index" ? "索引" : "常用"}
+                      </span>
+                      <span className="path-suggest-name">{s.value}</span>
+                      {s.hint && <span className="path-suggest-hint">{s.hint}</span>}
                     </button>
                   </li>
                 ))}
               </ul>
             )}
           </div>
-          <datalist id="es-common-paths">
-            {COMMON_PATHS.map((p) => <option key={p} value={p} />)}
-          </datalist>
           <button className="btn btn-primary" onClick={() => send()} disabled={sending}>
             {sending ? <span className="spinner" /> : null}
             {sending ? "请求中…" : "提交请求"}

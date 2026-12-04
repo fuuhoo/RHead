@@ -698,17 +698,27 @@ h4 { margin: 0 0 7px; font-size: 12px; color: var(--muted); text-transform: uppe
   list-style: none; margin: 0; padding: 4px;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px; box-shadow: var(--shadow-lg);
-  max-height: 260px; overflow-y: auto;
+  max-height: 300px; overflow-y: auto;
 }
 .path-suggest li { margin: 0; }
 .path-suggest button {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 5px 9px; border: none; border-radius: 5px;
   background: transparent; cursor: pointer; text-align: left;
   font-size: 12.5px; color: var(--text);
 }
-.path-suggest button:hover { background: var(--surface-2); }
-.path-suggest-name { font-family: var(--mono); }
+.path-suggest button:hover,
+.path-suggest button.on { background: var(--surface-2); }
+.path-suggest-tag {
+  flex-shrink: 0; font-size: 10px; line-height: 15px; padding: 0 5px;
+  border-radius: 4px; font-weight: 600;
+}
+.path-suggest-tag-index { background: #dbeafe; color: #1d4ed8; }
+.path-suggest-tag-common { background: #e2e8f0; color: #475569; }
+.path-suggest-name {
+  font-family: var(--mono); flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .path-suggest-hint {
   font-size: 11px; color: var(--muted); font-family: var(--mono); flex-shrink: 0;
 }
