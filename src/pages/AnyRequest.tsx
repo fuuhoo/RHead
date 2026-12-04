@@ -136,15 +136,21 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
   /** the text the user typed in the path, before the first slash */
   const pathPrefix = useMemo(() => path.split("/")[0] ?? "", [path]);
 
-  /** the rest of the path, kept when an index is picked from the list */
-  const pathSuffix = useCallback(
-    () => {
-      const slash = path.indexOf("/");
-      const rest = slash >= 0 ? path.slice(slash + 1) : "search";
-      return `/_${rest}`;
-    },
-    [path]
-  );
+  /**
+   * The part of the path after the index, kept as it is.
+   *
+   * "_search" already carries its underscore - prefixing another one gives
+   * "__search", and ES reads that as a document type ("expecting [_doc] but
+   * got [__search]").
+   */
+  const pathRest = useCallback(() => {
+    const slash = path.indexOf("/");
+    const rest = slash >= 0 ? path.slice(slash + 1) : "search";
+    return rest.startsWith("_") ? rest : `_${rest}`;
+  }, [path]);
+
+  /** the path an index suggestion would build - shown as the hint */
+  const pathSuffix = useCallback(() => `/${pathRest()}`, [pathRest]);
 
   /**
    * What the path dropdown offers: the common paths and the index names.
@@ -165,20 +171,18 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
       out.push({ value: n, kind: "index", hint: pathSuffix() });
     }
     return out;
-  }, [indexNames, pathPrefix, path]);
+  }, [indexNames, pathPrefix, path, pathSuffix]);
 
   const applySuggestion = useCallback(
     (s: PathSuggestion) => {
       if (s.kind === "index") {
-        const slash = path.indexOf("/");
-        const rest = slash >= 0 ? path.slice(slash + 1) : "search";
-        setPath(`${s.value}/_${rest}`);
+        setPath(`${s.value}/${pathRest()}`);
       } else {
         setPath(s.value);
       }
       setPathOpen(false);
     },
-    [path]
+    [pathRest]
   );
 
   // fetch the mapping (and the index settings) whenever the target changes
@@ -666,7 +670,9 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
             ) : null}
             {/* the raw JSON and the table would fight over the space, so the
                 table wins when both are switched on */}
-            {asJson && !hits && <JsonView data={out} title="响应" />}
+            {asJson && !hits && (
+              <JsonView data={out} title={`响应 · ${method} /${path.replace(/^\/+/, "")}`} />
+            )}
           </div>
         )}
       </main>
