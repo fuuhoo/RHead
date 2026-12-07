@@ -48,6 +48,7 @@ export default function QueryEditor({
   const hlRef = useRef<HTMLPreElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const charW = useRef(7.2);
 
@@ -340,6 +341,51 @@ export default function QueryEditor({
 
   const showEditorChrome = label !== undefined ? !!label : true;
 
+  // ---- drag to resize ------------------------------------------------------
+  //
+  // The user can drag the bottom edge of the editing area. Once they did,
+  // the automatic height is off - the box keeps the size they picked and the
+  // content scrolls inside it.
+  const [manualHeight, setManualHeight] = useState<number | null>(null);
+  const dragRef = useRef<{ startY: number; startH: number } | null>(null);
+
+  const effectiveHeight = manualHeight ?? shellHeight;
+
+  const onDragStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const shell = shellRef.current;
+      if (!shell) return;
+      dragRef.current = { startY: e.clientY, startH: shell.getBoundingClientRect().height };
+      setManualHeight(shell.getBoundingClientRect().height);
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "ns-resize";
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      // the drag is upwards-positive: moving up grows the box
+      const next = Math.min(900, Math.max(72, d.startH + (d.startY - e.clientY)));
+      setManualHeight(next);
+    };
+    const onUp = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
   return (
     <div className={`qe ${className ?? ""}`}>
       {showEditorChrome && (
@@ -366,7 +412,7 @@ export default function QueryEditor({
           </span>
         </div>
       )}
-      <div className="qe-shell" style={{ height: shellHeight }}>
+      <div className="qe-shell" ref={shellRef} style={{ height: effectiveHeight }}>
         <pre ref={hlRef} className="qe-hl" aria-hidden>
           {highlighted}
         </pre>
@@ -420,6 +466,13 @@ export default function QueryEditor({
           0000000000
         </span>
       </div>
+      <div
+        className="qe-resize"
+        onMouseDown={onDragStart}
+        title="拖动调整高度"
+        role="separator"
+        aria-orientation="horizontal"
+      />
       <div className="qe-foot">
         <span className="muted">
           Ctrl+Space 补全 · Tab/Enter 采纳 · Ctrl+Enter {onSubmit ? "执行" : "换行"}

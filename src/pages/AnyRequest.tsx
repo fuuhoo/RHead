@@ -18,6 +18,7 @@ import QueryVisualizer from "../components/QueryVisualizer";
 import ResultsTable from "../components/ResultsTable";
 import JsonView from "../components/JsonView";
 import ExportDialog from "../components/ExportDialog";
+import QueryTemplates from "../components/QueryTemplates";
 
 // Any Request — ports ui/AnyRequest: raw method+path+body, history,
 // transformer fn(root, prev), cron repeat, JSON/table display.
@@ -117,6 +118,8 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
   const [pathOpen, setPathOpen] = useState(false);
   /** the highlighted entry of the path dropdown */
   const [pathActive, setPathActive] = useState(0);
+  /** the "常用查询" popover */
+  const [tplOpen, setTplOpen] = useState(false);
   const [showExport, setShowExport] = useState(false);
 
   const targetIndices = useMemo(() => indicesFromPath(path), [path]);
@@ -591,6 +594,26 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
             {sending ? "请求中…" : "提交请求"}
           </button>
           <button className="btn btn-ghost" onClick={validate}>验证 JSON</button>
+          <div className="tpl-anchor">
+            <button
+              className="btn btn-ghost"
+              onClick={() => setTplOpen((o) => !o)}
+              title="插入一条常用的查询语句（分组统计、去重计数、时间分桶…）"
+            >
+              常用查询 <span className="caret">▾</span>
+            </button>
+            {tplOpen && (
+              <QueryTemplates
+                fields={editorFields}
+                current={body}
+                onInsert={(b) => {
+                  setBody(JSON.stringify(b, null, 2));
+                  setTplOpen(false);
+                }}
+                onClose={() => setTplOpen(false)}
+              />
+            )}
+          </div>
           <label className="timeout-field" title="单次请求的最大等待时间（秒），1-600">
             <span className="toolbar-sentence">超时:</span>
             <input
@@ -614,7 +637,7 @@ export default function AnyRequest({ conn }: { conn: Connection }) {
           valueHints={valueHints}
           onContextChange={onEditorContext}
           height={220}
-          label="请求体 JSON（Ctrl+Enter 提交）"
+          label="请求体 JSON（Ctrl+Enter 提交，拖下边缘可调高度）"
           onSubmit={() => send()}
         />
         <LintPanel

@@ -726,6 +726,48 @@ h4 { margin: 0 0 7px; font-size: 12px; color: var(--muted); text-transform: uppe
 .path-suggest-hint {
   font-size: 11px; color: var(--muted); font-family: var(--mono); flex-shrink: 0;
 }
+
+/* ---------- the "常用查询" popover ---------- */
+.tpl-anchor { position: relative; }
+.tpl-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  width: 420px; max-width: 90vw;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: var(--shadow-lg);
+  padding: 10px; display: flex; flex-direction: column; gap: 9px;
+}
+.tpl-head { display: flex; align-items: baseline; gap: 8px; }
+.tpl-title { font-weight: 700; font-size: 13px; }
+.tpl-sub { font-size: 11.5px; color: var(--muted); }
+.tpl-list {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  max-height: 230px; overflow-y: auto;
+}
+.tpl-item {
+  display: flex; flex-direction: column; gap: 1px; align-items: flex-start;
+  padding: 5px 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; cursor: pointer; text-align: left; min-width: 0;
+}
+.tpl-item:hover { background: var(--surface-2); }
+.tpl-item.on { background: var(--surface-2); border-color: var(--accent); }
+.tpl-item-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.tpl-item-hint {
+  font-size: 10.5px; color: var(--muted); line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.tpl-field { display: flex; align-items: center; gap: 8px; }
+.tpl-field-label { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.tpl-field select { flex: 1; min-width: 0; }
+.tpl-preview {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; max-height: 120px; overflow: auto;
+}
+.tpl-preview pre {
+  margin: 0; font-family: var(--mono); font-size: 10.5px; line-height: 1.45;
+  color: var(--text); white-space: pre-wrap; word-break: break-word;
+}
+.tpl-actions { display: flex; align-items: center; gap: 7px; }
+.tpl-warn { font-size: 11px; color: #b45309; flex: 1; min-width: 0; }
 .code-editor {
   width: 100%; border: 1px solid var(--border); border-radius: 7px; padding: 8px;
   font-family: var(--mono); font-size: 12.5px; background: var(--surface);
@@ -891,6 +933,18 @@ h4 { margin: 0 0 7px; font-size: 12px; color: var(--muted); text-transform: uppe
 .qe-tag-err { background: #fee2e2; color: #b91c1c; cursor: help; }
 .qe-tag-idle { background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
 .qe-shell { position: relative; }
+/* the drag handle under the editing area - the user can resize the box */
+.qe-resize {
+  height: 6px; margin: 0 8px; cursor: ns-resize; flex-shrink: 0;
+  border-radius: 3px; position: relative;
+}
+.qe-resize::after {
+  content: ""; position: absolute; left: 50%; top: 2px;
+  transform: translateX(-50%);
+  width: 34px; height: 2px; border-radius: 2px;
+  background: var(--border);
+}
+.qe-resize:hover::after { background: var(--accent); }
 .qe-hl, .qe-ta {
   position: absolute; inset: 0; margin: 0; border: none;
   padding: 8px 10px;
