@@ -41,6 +41,14 @@ interface ConnStatus {
 export default function App() {
   const [conn, setConn] = useState<Connection | null>(null);
   const [page, setPage] = useState<Page>("overview");
+  /**
+   * The pages that were opened at least once.
+   *
+   * A page stays mounted after it was visited - switching the tab only
+   * hides it. Otherwise everything the user typed (the path of a request, the
+   * conditions of a query) would be gone after every tab switch.
+   */
+  const [visited, setVisited] = useState<Page[]>(["overview"]);
   const [structuredIndex, setStructuredIndex] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<Connection>(() => loadConnection());
   const [connecting, setConnecting] = useState(false);
@@ -60,6 +68,11 @@ export default function App() {
    * finds out on its own.
    */
   const [securityEnabled, setSecurityEnabled] = useState<boolean | null>(null);
+
+  // remember the pages that were opened - they stay mounted afterwards
+  useEffect(() => {
+    setVisited((v) => (v.includes(page) ? v : [...v, page]));
+  }, [page]);
 
   useEffect(() => {
     if (!conn) {
@@ -372,24 +385,29 @@ export default function App() {
             <NotConnected saved={saved} connecting={connecting} onPick={(c) => connect(c)} />
           ) : (
             <>
-              {page === "overview" && (
-                <Overview
-                  conn={conn}
-                  snap={snap}
-                  loading={loading}
-                  onRefresh={refresh}
-                  onOpenIndex={(idx) => {
-                    setStructuredIndex(idx);
-                    setPage("structured");
-                  }}
-                />
-              )}
-              {page === "structured" && (
-                <StructuredQuery key={structuredIndex ?? "all"} conn={conn} initialIndex={structuredIndex} />
-              )}
-              {page === "any" && <AnyRequest conn={conn} />}
-              {page === "snapshots" && <Snapshots conn={conn} />}
-              {page === "security" && <Security conn={conn} />}
+              {/* The pages that were opened stay mounted - switching the tab
+                  only hides them, so the state survives. `display: contents`
+                  keeps the layout exactly as it is without the wrapper. */}
+              {visited.map((p) => (
+                <div key={p} className="tab-page" style={{ display: p === page ? "contents" : "none" }}>
+                  {p === "overview" && (
+                    <Overview
+                      conn={conn}
+                      snap={snap}
+                      loading={loading}
+                      onRefresh={refresh}
+                      onOpenIndex={(idx) => {
+                        setStructuredIndex(idx);
+                        setPage("structured");
+                      }}
+                    />
+                  )}
+                  {p === "structured" && <StructuredQuery conn={conn} initialIndex={structuredIndex} />}
+                  {p === "any" && <AnyRequest conn={conn} />}
+                  {p === "snapshots" && <Snapshots conn={conn} />}
+                  {p === "security" && <Security conn={conn} />}
+                </div>
+              ))}
             </>
           )}
         </main>

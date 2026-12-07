@@ -185,8 +185,16 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   }, [conn]);
 
   // preselect an index (e.g. opened from the shard matrix)
+  //
+  // The page is not remounted when the index changes (the tab keeps its
+  // state), so the result of the previous index has to be dropped here -
+  // it does not belong to the new one.
   useEffect(() => {
-    if (initialIndex) setIndex(initialIndex);
+    if (!initialIndex) return;
+    setIndex(initialIndex);
+    setResult(null);
+    setSrc(null);
+    setError("");
   }, [initialIndex]);
 
   // remember the timeout across sessions
