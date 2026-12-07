@@ -343,47 +343,39 @@ export default function QueryEditor({
 
   // ---- drag to resize ------------------------------------------------------
   //
-  // The user can drag the bottom edge of the editing area. Once they did,
-  // the automatic height is off - the box keeps the size they picked and the
+  // The user can drag the handle under the editing area. Once they did, the
+  // automatic height is off - the box keeps the size they picked and the
   // content scrolls inside it.
   const [manualHeight, setManualHeight] = useState<number | null>(null);
-  const dragRef = useRef<{ startY: number; startH: number } | null>(null);
 
   const effectiveHeight = manualHeight ?? shellHeight;
 
-  const onDragStart = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      const shell = shellRef.current;
-      if (!shell) return;
-      dragRef.current = { startY: e.clientY, startH: shell.getBoundingClientRect().height };
-      setManualHeight(shell.getBoundingClientRect().height);
-      document.body.style.userSelect = "none";
-      document.body.style.cursor = "ns-resize";
-    },
-    []
-  );
+  const onDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    const shell = shellRef.current;
+    if (!shell) return;
+    const startY = e.clientY;
+    const startH = shell.getBoundingClientRect().height;
+    setManualHeight(startH);
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "ns-resize";
 
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      const d = dragRef.current;
-      if (!d) return;
-      // the drag is upwards-positive: moving up grows the box
-      const next = Math.min(900, Math.max(72, d.startH + (d.startY - e.clientY)));
+    // The handle sits BELOW the editing area, so it works like a separator:
+    // dragging it down pushes the divider down and the editing area above
+    // grows. That also keeps the handle under the cursor - with the other
+    // direction the handle would drift away from the mouse.
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(900, Math.max(72, startH + (ev.clientY - startY)));
       setManualHeight(next);
     };
     const onUp = () => {
-      if (!dragRef.current) return;
-      dragRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
   }, []);
 
   return (
