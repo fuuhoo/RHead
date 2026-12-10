@@ -1,4 +1,4 @@
-RHead v0.4.5
+RHead v0.4.6
 
 Elasticsearch 桌面客户端，elasticsearch-head 的 Tauri 2 + React 重写版。
 
@@ -6,12 +6,50 @@ Elasticsearch 桌面客户端，elasticsearch-head 的 Tauri 2 + React 重写版
 
 | 平台 | 文件 |
 |---|---|
-| Windows x64 | `RHead_0.4.5_x64_en-US.msi` 或 `RHead_0.4.5_x64-setup.exe` |
-| macOS Intel | `RHead_0.4.5_x64.dmg` |
-| macOS Apple Silicon | `RHead_0.4.5_aarch64.dmg` |
-| Linux x64 | `RHead_0.4.5_amd64.deb` / `RHead-0.4.5-1.x86_64.rpm` / `RHead_0.4.5_amd64.AppImage` |
+| Windows x64 | `RHead_0.4.6_x64_en-US.msi` 或 `RHead_0.4.6_x64-setup.exe` |
+| macOS Intel | `RHead_0.4.6_x64.dmg` |
+| macOS Apple Silicon | `RHead_0.4.6_aarch64.dmg` |
+| Linux x64 | `RHead_0.4.6_amd64.deb` / `RHead-0.4.6-1.x86_64.rpm` / `RHead_0.4.6_amd64.AppImage` |
 
 ## 本次更新
+
+### 概览页：删除索引（三次确认）
+
+索引列表每行多了「删除」按钮。删除索引是不可恢复的，所以要过三关：
+
+**① 警告** —— 说清楚会删掉什么、里面有多少文档，并且建议：如果只是想暂时不用
+它，关掉索引（POST /{index}/_close）更安全，数据还在，随时能再打开。
+
+```
+确定要删除索引「dg-level-workdata-taian2」吗？
+这个索引里的文档会全部消失，无法恢复。里面大概有 0 条文档。
+如果只是想暂时不用它，关掉索引（POST /dg-level-workdata-taian2/_close）
+更安全 —— 数据还在，随时能再打开。
+
+        [我知道风险，继续]  [取消]
+```
+
+**② 输入索引名** —— 名字打错，按钮就是禁用的。
+
+**③ 再输入一次** —— 最后一次确认，输入完立刻删除。
+
+三步各管各的（第三步不重复第一遍的警告），删除过程中弹窗关不掉。
+
+### 结构化查询：索引列表加了刷新
+
+索引列表是页面打开时拉一次的，新建的索引不在里面。现在工具栏上有
+「↻ 刷新」，点一下重新拉。
+
+### 开发：dev 端口可以改了
+
+1420 是 Tauri 的惯例端口，但 Hyper-V / WSL / Docker 有时会占掉 1352-1451
+这一段，vite 就起不来（`listen EACCES: permission denied`）。
+
+```bash
+RHEAD_DEV_PORT=9600 npm run tauri:dev
+```
+
+默认还是 1420，不受影响。
 
 ### 切换标签页时保留之前的状态
 
