@@ -3,6 +3,10 @@ import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
+// The dev server port. 1420 is the Tauri convention, but Hyper-V / WSL /
+// Docker can reserve that range (1352-1451 on some machines), which makes
+// the dev server fail with EACCES. RHEAD_DEV_PORT moves it out of the way.
+const port = Number(process.env.RHEAD_DEV_PORT) || 1420;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
@@ -14,14 +18,14 @@ export default defineConfig(() => ({
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
-    port: 1420,
+    port,
     strictPort: true,
     host: host || "127.0.0.1",
     hmr: host
       ? {
           protocol: "ws",
           host,
-          port: 1421,
+          port: port + 1,
         }
       : undefined,
     watch: {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, errorText, esGet, esPost, friendlyError } from "../lib/es";
 import { parseMappingResponse } from "../lib/format";
 import { clampTimeout, loadTimeout, saveTimeout } from "../lib/timeout";
@@ -162,6 +162,29 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
   const pickerRef = useRef<HTMLDivElement>(null);
 
   // index list (with doc counts)
+  const [indicesLoading, setIndicesLoading] = useState(false);
+
+  const loadIndices = useCallback(async () => {
+    setIndicesLoading(true);
+    try {
+      const rows = await fetchIndexList(conn);
+      setAllIndices(rows);
+      // a query must always target one explicit index - preselect the first
+      // usable one so the page is usable right away. System indices (".x")
+      // are rejected by ES, so they are skipped.
+      setIndex((cur) => {
+        if (cur) return cur;
+        if (!rows.length) return "";
+        const usable = rows.find((r) => !r.name.startsWith("."));
+        return (usable ?? rows[0]).name;
+      });
+    } catch (e: any) {
+      setError(friendlyError(e, conn));
+    } finally {
+      setIndicesLoading(false);
+    }
+  }, [conn]);
+
   useEffect(() => {
     let alive = true;
     fetchIndexList(conn)
@@ -620,6 +643,15 @@ export default function StructuredQuery({ conn, initialIndex }: { conn: Connecti
               索引共 <b>{indexDocs != null ? indexDocs.toLocaleString() : "-"}</b> 条
             </span>
           )}
+          <button
+            className="btn btn-xs idx-refresh"
+            onClick={loadIndices}
+            disabled={indicesLoading}
+            title="重新读取索引列表（新建的索引可能不在列表里）"
+          >
+            {indicesLoading ? <span className="spinner" /> : null}
+            {indicesLoading ? "刷新中…" : "↻ 刷新"}
+          </button>
           <button
             className="btn btn-xs"
             onClick={() => setShowExport(true)}

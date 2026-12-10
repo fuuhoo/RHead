@@ -6,6 +6,7 @@ import { ClusterStorage, fetchStorage } from "../lib/storage";
 import JsonView from "../components/JsonView";
 import Drawer from "../components/Drawer";
 import Modal from "../components/Modal";
+import DeleteIndexDialog from "../components/DeleteIndexDialog";
 import ShardMatrix from "../components/ShardMatrix";
 
 interface Props {
@@ -37,6 +38,8 @@ export default function Overview({ conn, snap, loading, onRefresh, onOpenIndex }
   const [quickData, setQuickData] = useState<{ title: string; data: any } | null>(null);
   const [aliasFor, setAliasFor] = useState<string | null>(null);
   const [aliasName, setAliasName] = useState("");
+  /** the index the delete dialog is open for */
+  const [deleteFor, setDeleteFor] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [showSystem, setShowSystem] = useState(true);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -422,6 +425,13 @@ export default function Overview({ conn, snap, loading, onRefresh, onOpenIndex }
                     <button className="btn btn-xs" onClick={() => openIndex(i.name)}>开启</button>
                   )}
                   <button className="btn btn-xs" onClick={() => setAliasFor(i.name)}>别名…</button>
+                  <button
+                    className="btn btn-xs btn-danger"
+                    onClick={() => setDeleteFor(i.name)}
+                    title="删除索引（不可恢复，需要三次确认）"
+                  >
+                    删除
+                  </button>
                 </td>
               </tr>
             ))}
@@ -437,6 +447,18 @@ export default function Overview({ conn, snap, loading, onRefresh, onOpenIndex }
             <button className="btn btn-ghost" onClick={() => setAliasFor(null)}>取消</button>
           </div>
         </Modal>
+      )}
+      {deleteFor && (
+        <DeleteIndexDialog
+          conn={conn}
+          name={deleteFor}
+          docs={indices.find((i) => i.name === deleteFor)?.docs ?? null}
+          onClose={() => setDeleteFor(null)}
+          onDeleted={() => {
+            setMsg(`索引 ${deleteFor} 已删除`);
+            onRefresh();
+          }}
+        />
       )}
       {quickData && (
         <Drawer title={quickData.title} onClose={() => setQuickData(null)} width={640}>
