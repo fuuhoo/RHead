@@ -1,7 +1,11 @@
 name: Build & Release
 
-# 推 tag (v*) 自动构建三平台安装包并发布 Release；
+# 推 tag (v*) 自动构建安装包并发布 Release；
 # 也可在 Actions 页面手动触发（workflow_dispatch）构建但不发布。
+#
+# macOS 默认不构建 —— GitHub 的 macOS runner 排队时间很长，而且占了共享
+# 额度。macOS 用户可以自己用源码构建（README 里有说明）。
+# 确实需要 macOS 安装包时，在手动触发时把 macos 勾上。
 on:
   push:
     tags:
@@ -10,6 +14,10 @@ on:
     inputs:
       publish:
         description: "发布到 Releases（tag 推送时自动为 true）"
+        type: boolean
+        default: false
+      macos:
+        description: "也构建 macOS 安装包（排队久，默认不构建）"
         type: boolean
         default: false
 
@@ -27,17 +35,23 @@ jobs:
           - label: Windows (x64)
             os: windows-latest
             target: x86_64-pc-windows-msvc
-          - label: macOS (Apple Silicon)
-            os: macos-latest
-            target: aarch64-apple-darwin
-          - label: macOS (Intel)
-            os: macos-latest
-            target: x86_64-apple-darwin
           - label: Linux (x64)
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+          # The macOS entries are only built when they are asked for - the
+          # runner queue is long and it eats the shared minutes.
+          - label: macOS (Apple Silicon)
+            os: macos-latest
+            target: aarch64-apple-darwin
+            optional: true
+          - label: macOS (Intel)
+            os: macos-latest
+            target: x86_64-apple-darwin
+            optional: true
 
     runs-on: ${{ matrix.os }}
+    # skip the optional platforms unless they were requested
+    if: ${{ !matrix.optional || inputs.macos == true }}
 
     steps:
       - name: Checkout
@@ -191,7 +205,8 @@ jobs:
         run: ls -la installers
 
       # Every platform must contribute its own files - a missing one means a
-      # build silently produced the wrong architecture.
+      # build silently produced the wrong architecture. macOS is only checked
+      # when it was built.
       - name: Verify all platforms are present
         shell: bash
         run: |
@@ -199,20 +214,32 @@ jobs:
           for f in \
             RHead_*_x64_en-US.msi \
             RHead_*_x64-setup.exe \
-            RHead_*_x64.dmg \
-            RHead_*_aarch64.dmg \
             RHead_*_amd64.deb \
             RHead-*-1.x86_64.rpm \
-            RHead_*_amd64.AppImage \
-            RHead_x64.app.tar.gz \
-            RHead_aarch64.app.tar.gz ; do
+            RHead_*_amd64.AppImage ; do
             if ! compgen -G "installers/$f" > /dev/null; then
               echo "::error::missing $f"
               ls -la installers
               exit 1
             fi
           done
-          echo "all 9 installers present"
+          # the macOS packages are optional - they are only built on request
+          if [ "${{ inputs.macos }}" = "true" ]; then
+            for f in \
+              RHead_*_x64.dmg \
+              RHead_*_aarch64.dmg \
+              RHead_x64.app.tar.gz \
+              RHead_aarch64.app.tar.gz ; do
+              if ! compgen -G "installers/$f" > /dev/null; then
+                echo "::error::missing $f"
+                ls -la installers
+                exit 1
+              fi
+            done
+            echo "all 9 installers present"
+          else
+            echo "the 5 Windows/Linux installers are present (macOS was skipped)"
+          fi
 
       # A single job creates the release, so there is exactly one release per
       # tag no matter how many platforms were built.

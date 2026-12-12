@@ -89,14 +89,28 @@ npm run tauri build
 
 ## 下载
 
-Releases 页可下载各平台安装包。自行构建请打 tag：
+Releases 页可下载 Windows 和 Linux 的安装包。
+
+**macOS 没有预编译的安装包** —— GitHub 的 macOS runner 排队时间很长，占用的
+共享额度也大，所以默认不构建。macOS 用户请自行构建：
+
+```bash
+npm install
+npm run tauri build -- --target aarch64-apple-darwin   # Apple Silicon
+npm run tauri build -- --target x86_64-apple-darwin    # Intel
+```
+
+产物在 `src-tauri/target/<target>/release/bundle/`。
+
+自行发布请打 tag：
 
 ```bash
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-GitHub Actions 会自动构建 Windows / macOS (Intel + Apple Silicon) / Linux 四个平台并创建 Release。
+GitHub Actions 会自动构建 Windows 和 Linux 两个平台并创建 Release。确实需要
+macOS 安装包时，在 Actions 页面手动触发 workflow，把「macos」勾上。
 
 ## 说明
 

@@ -5,6 +5,13 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  # manual run - the macOS check only happens here
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "也跑 macOS 的检查（排队久，默认不跑）"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,12 +26,16 @@ jobs:
         include:
           - label: Windows
             os: windows-latest
-          - label: macOS
-            os: macos-latest
           - label: Linux
             os: ubuntu-22.04
+          # macOS is not checked by default - the runner queue is long and it
+          # eats the shared minutes. The check runs when it is asked for.
+          - label: macOS
+            os: macos-latest
+            optional: true
 
     runs-on: ${{ matrix.os }}
+    if: ${{ !matrix.optional || inputs.macos == true }}
 
     steps:
       - uses: actions/checkout@v5
