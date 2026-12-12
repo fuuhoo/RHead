@@ -1,4 +1,4 @@
-RHead v0.4.6
+RHead v0.4.7
 
 Elasticsearch 桌面客户端，elasticsearch-head 的 Tauri 2 + React 重写版。
 
@@ -6,10 +6,17 @@ Elasticsearch 桌面客户端，elasticsearch-head 的 Tauri 2 + React 重写版
 
 | 平台 | 文件 |
 |---|---|
-| Windows x64 | `RHead_0.4.6_x64_en-US.msi` 或 `RHead_0.4.6_x64-setup.exe` |
-| macOS Intel | `RHead_0.4.6_x64.dmg` |
-| macOS Apple Silicon | `RHead_0.4.6_aarch64.dmg` |
-| Linux x64 | `RHead_0.4.6_amd64.deb` / `RHead-0.4.6-1.x86_64.rpm` / `RHead_0.4.6_amd64.AppImage` |
+| Windows x64 | `RHead_0.4.7_x64_en-US.msi` 或 `RHead_0.4.7_x64-setup.exe` |
+| Linux x64 | `RHead_0.4.7_amd64.deb` / `RHead-0.4.7-1.x86_64.rpm` / `RHead_0.4.7_amd64.AppImage` |
+
+**macOS 没有预编译的安装包了** —— GitHub 的 macOS runner 排队太久，占用的共享
+额度也大，从这一版起默认不构建。macOS 用户请自行构建：
+
+```bash
+npm install
+npm run tauri build -- --target aarch64-apple-darwin   # Apple Silicon
+npm run tauri build -- --target x86_64-apple-darwin    # Intel
+```
 
 ## 本次更新
 
