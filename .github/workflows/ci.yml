@@ -28,14 +28,8 @@ jobs:
             os: windows-latest
           - label: Linux
             os: ubuntu-22.04
-          # macOS is not checked by default - the runner queue is long and it
-          # eats the shared minutes. The check runs when it is asked for.
-          - label: macOS
-            os: macos-latest
-            optional: true
 
     runs-on: ${{ matrix.os }}
-    if: ${{ !matrix.optional || inputs.macos == true }}
 
     steps:
       - uses: actions/checkout@v5
@@ -63,6 +57,51 @@ jobs:
             libssl-dev \
             libgtk-3-dev \
             build-essential
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ci-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: ci-cargo-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck and build frontend
+        run: npm run build
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust fmt
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  # macOS is a separate job so it can be left out of the default run - the
+  # macOS runner queue is long and it eats the shared minutes. It only runs
+  # on a manual trigger with the box ticked.
+  check-macos:
+    name: Check (macOS)
+    if: ${{ inputs.macos == true }}
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Cache cargo
         uses: actions/cache@v4

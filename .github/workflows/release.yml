@@ -38,20 +38,8 @@ jobs:
           - label: Linux (x64)
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          # The macOS entries are only built when they are asked for - the
-          # runner queue is long and it eats the shared minutes.
-          - label: macOS (Apple Silicon)
-            os: macos-latest
-            target: aarch64-apple-darwin
-            optional: true
-          - label: macOS (Intel)
-            os: macos-latest
-            target: x86_64-apple-darwin
-            optional: true
 
     runs-on: ${{ matrix.os }}
-    # skip the optional platforms unless they were requested
-    if: ${{ !matrix.optional || inputs.macos == true }}
 
     steps:
       - name: Checkout
@@ -140,15 +128,123 @@ jobs:
           # --target` also leaves a host build behind in target/release, and
           # picking that one up would publish the wrong architecture.
           find "src-tauri/target/${{ matrix.target }}/release/bundle" -type f \
-            \( -name '*.msi' -o -name '*.exe' -o -name '*.dmg' -o -name '*.deb' \
+            \( -name '*.msi' -o -name '*.exe' -o -name '*.deb' \
                -o -name '*.rpm' -o -name '*.AppImage' \) \
             -exec cp {} installers/ \; 2>/dev/null || true
-          # macOS: also ship the .app bundle as a tar.gz. The name must carry
-          # the target - both macOS jobs build an app called RHead.app and
-          # would otherwise produce the same tarball name.
+          ls -la installers
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.target }}
+          path: installers/
+          if-no-files-found: error
+
+      # A wrong --target silently builds the host architecture, which would
+      # publish an aarch64 package under the x64 name. Fail loudly instead.
+      - name: Verify the target architecture
+        shell: bash
+        run: |
+          set -e
+          case "${{ matrix.target }}" in
+            x86_64-pc-windows-msvc)
+              ls installers/RHead_*_x64_en-US.msi >/dev/null || { echo "::error::the msi is missing"; ls -la installers; exit 1; }
+              ls installers/RHead_*_x64-setup.exe >/dev/null || { echo "::error::the setup exe is missing"; ls -la installers; exit 1; }
+              ;;
+            x86_64-unknown-linux-gnu)
+              ls installers/RHead_*_amd64.deb >/dev/null || { echo "::error::the deb is missing"; ls -la installers; exit 1; }
+              ls installers/RHead-*-1.x86_64.rpm >/dev/null || { echo "::error::the rpm is missing"; ls -la installers; exit 1; }
+              ls installers/RHead_*_amd64.AppImage >/dev/null || { echo "::error::the AppImage is missing"; ls -la installers; exit 1; }
+              ;;
+          esac
+          echo "architectures verified"
+
+  # macOS is a separate job so it can be left out of the default run - the
+  # macOS runner queue is long and it eats the shared minutes. It only runs
+  # on a manual trigger with the box ticked.
+  build-macos:
+    name: Build macOS
+    if: ${{ inputs.macos == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS (Apple Silicon)
+            target: aarch64-apple-darwin
+            tag: aarch64
+          - label: macOS (Intel)
+            target: x86_64-apple-darwin
+            tag: x64
+
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: ${{ matrix.target }}-cargo-
+
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ matrix.target }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: ${{ matrix.target }}-npm-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check (typecheck + tests)
+        run: |
+          npm run build
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Sync version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "Setting version to $VERSION"
+          python3 - <<EOF
+          import json, pathlib
+          p = pathlib.Path("src-tauri/tauri.conf.json")
+          cfg = json.loads(p.read_text())
+          cfg["version"] = "$VERSION"
+          p.write_text(json.dumps(cfg, indent=2) + "\n")
+          EOF
+
+      - name: Build
+        run: npm run tauri build -- --target ${{ matrix.target }}
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p installers
+          find "src-tauri/target/${{ matrix.target }}/release/bundle" -type f \
+            \( -name '*.dmg' \) \
+            -exec cp {} installers/ \; 2>/dev/null || true
+          # also ship the .app bundle as a tar.gz
           for app in src-tauri/target/*/release/bundle/macos/*.app; do
             [ -e "$app" ] || continue
-            # src-tauri/target/<target>/release/bundle/macos/RHead.app
             raw="$(basename "$(dirname "$(dirname "$(dirname "$(dirname "$app")")")")")"
             case "$raw" in
               x86_64-apple-darwin) target="x64" ;;
@@ -166,27 +262,20 @@ jobs:
           path: installers/
           if-no-files-found: error
 
-      # A wrong --target silently builds the host architecture, which would
-      # publish an aarch64 package under the x64 name. Fail loudly instead.
       - name: Verify the target architecture
         shell: bash
         run: |
           set -e
-          case "${{ matrix.target }}" in
-            x86_64-apple-darwin)
-              ls installers/RHead_*_x64.dmg >/dev/null || { echo "::error::the x64 dmg is missing"; ls -la installers; exit 1; }
-              ls installers/RHead_x64.app.tar.gz >/dev/null || { echo "::error::the x64 app bundle is missing"; ls -la installers; exit 1; }
-              ;;
-            aarch64-apple-darwin)
-              ls installers/RHead_*_aarch64.dmg >/dev/null || { echo "::error::the aarch64 dmg is missing"; ls -la installers; exit 1; }
-              ls installers/RHead_aarch64.app.tar.gz >/dev/null || { echo "::error::the aarch64 app bundle is missing"; ls -la installers; exit 1; }
-              ;;
-          esac
+          ls installers/RHead_*_${{ matrix.tag }}.dmg >/dev/null || { echo "::error::the ${{ matrix.tag }} dmg is missing"; ls -la installers; exit 1; }
+          ls installers/RHead_${{ matrix.tag }}.app.tar.gz >/dev/null || { echo "::error::the ${{ matrix.tag }} app bundle is missing"; ls -la installers; exit 1; }
           echo "architectures verified"
 
   publish:
     name: Publish Release
-    needs: build
+    needs: [build, build-macos]
+    # the macOS job is skipped by default - a skipped job would otherwise
+    # block the publish
+    if: ${{ always() && needs.build.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
